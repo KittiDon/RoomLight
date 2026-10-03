@@ -10,8 +10,8 @@ import AppKit
 enum BulbIcon {
     enum Style { case off, on, unavailable }
 
-    /// 15pt stood taller than the other menu bar icons.
-    static let pointSize: CGFloat = 12
+    /// 15pt stood taller than the other menu bar icons; 12pt read as too small.
+    static let pointSize: CGFloat = 13.5
 
     private static let off = removingPiece(2, from: symbol("lightbulb"))   // cap, bar, glass edge…
     private static let on = symbol("lightbulb.max.fill")
