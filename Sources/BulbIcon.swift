@@ -1,112 +1,106 @@
 import AppKit
 
-/// The menu bar bulb, drawn by hand. SF Symbols' lightbulb stands taller than
-/// the Wi-Fi and battery icons, and outlined it shows three bars at the base
-/// (the glass edge plus two). This one leaves the glass open at the neck so
-/// both states have exactly two bars, and "on" adds glow rays.
+/// The menu bar bulb: SF Symbols' `lightbulb` (off) and `lightbulb.max.fill`
+/// (on, with glow rays), shrunk to sit level with Wi-Fi and battery.
+///
+/// Under the glass both symbols have one bar and a rounded cap. The outlined
+/// one also closes the glass with a thick bottom edge, which reads as a third
+/// line, so that edge is cut out. It is found by scanning the rendered symbol
+/// rather than hard-coded, so this follows the installed SF Symbols.
 enum BulbIcon {
     enum Style { case off, on, unavailable }
 
-    static let size = NSSize(width: 18, height: 16)
+    /// 15pt stood taller than the other menu bar icons.
+    static let pointSize: CGFloat = 12
 
-    private static let line: CGFloat = 1.25
-    private static let center = NSPoint(x: 9, y: 8.8)
-    private static let radius: CGFloat = 4.0
-    private static let neckY: CGFloat = 4.6
-    private static let neckHalf: CGFloat = 1.8
+    private static let off = removingPiece(2, from: symbol("lightbulb"))   // cap, bar, glass edge…
+    private static let on = symbol("lightbulb.max.fill")
+
+    /// Both states share one canvas, bottom-aligned, so the glass doesn't jump
+    /// and the status item doesn't change width when the light flips.
+    private static let canvas = NSSize(width: max(off.size.width, on.size.width),
+                                       height: max(off.size.height, on.size.height))
 
     static func image(_ style: Style) -> NSImage {
-        let image = NSImage(size: size, flipped: false) { _ in
-            NSColor.black.set()
-            switch style {
-            case .on:
-                glass(closed: true).fill()
-                bars()
-                rays()
-            case .off:
-                outline()
-                bars()
-            case .unavailable:
-                outline()
-                bars()
-                slash()
-            }
+        let body = style == .on ? on : off
+        let origin = NSPoint(x: ((canvas.width - body.size.width) / 2).rounded(), y: 0)
+        let image = NSImage(size: canvas, flipped: false) { _ in
+            body.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
+            if style == .unavailable { slash(across: NSRect(origin: origin, size: body.size)) }
             return true
         }
         image.isTemplate = true
         return image
     }
 
-    /// Globe plus tapered neck. Open, it is a U with no line across the neck.
-    private static func glass(closed: Bool) -> NSBezierPath {
-        // The globe meets the neck at 215° and 325°; the clockwise tangent
-        // there is (sin, -cos) = (∓0.574, 0.819), which the curves match.
-        func point(_ degrees: CGFloat) -> NSPoint {
-            let a = degrees * .pi / 180
-            return NSPoint(x: center.x + radius * cos(a), y: center.y + radius * sin(a))
-        }
-        let left = point(215), right = point(325)
-        let neckLeft = NSPoint(x: center.x - neckHalf, y: neckY)
-        let neckRight = NSPoint(x: center.x + neckHalf, y: neckY)
-        let k: CGFloat = 1.1
-
-        let path = NSBezierPath()
-        path.move(to: neckLeft)
-        path.curve(to: left,
-                   controlPoint1: NSPoint(x: neckLeft.x, y: neckLeft.y + 0.9),
-                   controlPoint2: NSPoint(x: left.x + 0.574 * k, y: left.y - 0.819 * k))
-        path.appendArc(withCenter: center, radius: radius, startAngle: 215, endAngle: 325, clockwise: true)
-        path.curve(to: neckRight,
-                   controlPoint1: NSPoint(x: right.x - 0.574 * k, y: right.y - 0.819 * k),
-                   controlPoint2: NSPoint(x: neckRight.x, y: neckRight.y + 0.9))
-        if closed { path.close() }
-        return path
+    private static func symbol(_ name: String) -> NSImage {
+        let config = NSImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
+        return NSImage(systemSymbolName: name, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+            ?? NSImage(size: NSSize(width: 10, height: 16))
     }
 
-    /// Stroke kept inside the silhouette, so off and on are the same size and
-    /// the open ends are cut flat at the neck.
-    private static func outline() {
+    /// Cuts out the `index`th horizontal piece (counting up from the bottom
+    /// along the centre line) and drops everything above it to close the gap.
+    private static func removingPiece(_ index: Int, from symbol: NSImage) -> NSImage {
+        let pieces = horizontalPieces(of: symbol)
+        guard pieces.count > index else { return symbol }
+        let margin: CGFloat = 0.1   // clear the anti-aliased edge rows too
+        let lower = pieces[index].bottom - margin, upper = pieces[index].top + margin
+        let removed = upper - lower
+        let size = symbol.size
+
+        return NSImage(size: NSSize(width: size.width, height: size.height - removed), flipped: false) { _ in
+            NSGraphicsContext.saveGraphicsState()
+            NSRect(x: 0, y: 0, width: size.width, height: lower).clip()
+            symbol.draw(at: .zero, from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+
+            NSGraphicsContext.saveGraphicsState()
+            NSRect(x: 0, y: lower, width: size.width, height: size.height).clip()
+            symbol.draw(at: NSPoint(x: 0, y: -removed), from: .zero, operation: .sourceOver, fraction: 1)
+            NSGraphicsContext.restoreGraphicsState()
+            return true
+        }
+    }
+
+    /// Ink runs down the symbol's centre column, bottom first, in points.
+    private static func horizontalPieces(of symbol: NSImage) -> [(bottom: CGFloat, top: CGFloat)] {
+        let scale: CGFloat = 16
+        let w = Int(symbol.size.width * scale), h = Int(symbol.size.height * scale)
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: w, pixelsHigh: h,
+                                         bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                                         colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return [] }
+        rep.size = symbol.size
         NSGraphicsContext.saveGraphicsState()
-        glass(closed: true).addClip()
-        let path = glass(closed: false)
-        path.lineWidth = line * 2
-        path.lineJoinStyle = .round
-        path.stroke()
+        NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+        symbol.draw(in: NSRect(origin: .zero, size: symbol.size))
         NSGraphicsContext.restoreGraphicsState()
-    }
 
-    private static func bars() {
-        let h: CGFloat = 1.1
-        for (y, halfWidth) in [(2.6, neckHalf), (0.9, neckHalf - 0.5)] as [(CGFloat, CGFloat)] {
-            NSBezierPath(roundedRect: NSRect(x: center.x - halfWidth, y: y, width: halfWidth * 2, height: h),
-                         xRadius: h / 2, yRadius: h / 2).fill()
+        var pieces: [(bottom: CGFloat, top: CGFloat)] = []
+        var start: Int?
+        for y in 0..<h {
+            let inked = (rep.colorAt(x: w / 2, y: h - 1 - y)?.alphaComponent ?? 0) > 0.5
+            if inked, start == nil { start = y }
+            if !inked, let s = start {
+                pieces.append((CGFloat(s) / scale, CGFloat(y) / scale))
+                start = nil
+            }
         }
+        return pieces
     }
 
-    private static func rays() {
-        for degrees in stride(from: 0.0, through: 180.0, by: 45.0) {
-            let a = CGFloat(degrees) * .pi / 180
-            let ray = NSBezierPath()
-            ray.move(to: NSPoint(x: center.x + 5.4 * cos(a), y: center.y + 5.4 * sin(a)))
-            ray.line(to: NSPoint(x: center.x + 6.6 * cos(a), y: center.y + 6.6 * sin(a)))
-            ray.lineWidth = line
-            ray.lineCapStyle = .round
-            ray.stroke()
-        }
-    }
-
-    /// Diagonal strike with a transparent gap either side so it reads at 16pt.
-    private static func slash() {
+    /// Diagonal strike with a transparent gap either side so it reads at menu bar size.
+    private static func slash(across rect: NSRect) {
         let path = NSBezierPath()
-        path.move(to: NSPoint(x: 3.5, y: 14.5))
-        path.line(to: NSPoint(x: 14.5, y: 1.0))
+        path.move(to: NSPoint(x: rect.minX + 1, y: rect.maxY - 1))
+        path.line(to: NSPoint(x: rect.maxX - 1, y: rect.minY + 1))
         path.lineCapStyle = .round
         let context = NSGraphicsContext.current
         context?.compositingOperation = .destinationOut
-        path.lineWidth = line + 2
+        path.lineWidth = 3.2
         path.stroke()
         context?.compositingOperation = .sourceOver
-        path.lineWidth = line
+        path.lineWidth = 1.2
         path.stroke()
     }
 }
