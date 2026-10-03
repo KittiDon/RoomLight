@@ -75,6 +75,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var refreshTimer: Timer?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if CommandLine.arguments.contains("--enable-login") {
+            do {
+                if SMAppService.mainApp.status != .enabled {
+                    try SMAppService.mainApp.register()
+                }
+                print("[login] status: \(SMAppService.mainApp.status == .enabled ? "enabled" : "\(SMAppService.mainApp.status.rawValue)")")
+            } catch {
+                print("[login] register failed: \(error.localizedDescription)")
+            }
+            NSApp.terminate(nil)
+            return
+        }
+
         installEditMenu()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -83,7 +96,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
             button.action = #selector(statusItemClicked)
             button.sendAction(on: [.leftMouseUp, .rightMouseUp])
         }
-        setIcon("lightbulb", tip: "Connecting to Google Home…")
+        setIcon(.off, tip: "Connecting to Google Home…")
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()   // keeps the Google sign-in across launches
@@ -187,7 +200,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     }
 
     @objc private func reconnect() {
-        setIcon("lightbulb", tip: "Connecting to Google Home…")
+        setIcon(.off, tip: "Connecting to Google Home…")
         webView.load(URLRequest(url: homeURL))
     }
 
@@ -210,36 +223,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
 
     @objc private func quit() { NSApp.terminate(nil) }
 
-    /// Off is a plain template bulb that matches the other menu bar icons;
-    /// on is a filled yellow bulb so it reads as "lit" at a glance.
-    private func setIcon(_ symbol: String, lit: Bool = false, tip: String) {
+    private func setIcon(_ style: BulbIcon.Style, tip: String) {
         guard let button = statusItem.button else { return }
-        var config = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
-        if lit { config = config.applying(NSImage.SymbolConfiguration(paletteColors: [.systemYellow])) }
-        if let image = NSImage(systemSymbolName: symbol, accessibilityDescription: "RoomLight")?
-            .withSymbolConfiguration(config) {
-            image.isTemplate = !lit
-            button.image = image
-            button.title = ""
-        } else {
-            button.image = nil
-            button.title = "💡"
-        }
+        button.image = BulbIcon.image(style)
+        button.title = ""
         button.toolTip = tip
     }
 
     private func show(_ state: String) {
         switch state {
         case "on":
-            setIcon("lightbulb.fill", lit: true, tip: "\(deviceName) is on — click to turn off")
+            setIcon(.on, tip: "\(deviceName) is on — click to turn off")
         case "off":
-            setIcon("lightbulb", tip: "\(deviceName) is off — click to turn on")
+            setIcon(.off, tip: "\(deviceName) is off — click to turn on")
         case "offline":
-            setIcon("lightbulb.slash", tip: "\(deviceName) is offline — check the wall switch or Wi-Fi")
+            setIcon(.unavailable, tip: "\(deviceName) is offline — check the wall switch or Wi-Fi")
         case "signin":
-            setIcon("lightbulb.slash", tip: "Sign in to Google Home — click to open")
+            setIcon(.unavailable, tip: "Sign in to Google Home — click to open")
         default:
-            setIcon("lightbulb.slash", tip: "Can't reach the \(deviceName) tile — right-click › Reconnect")
+            setIcon(.unavailable, tip: "Can't reach the \(deviceName) tile — right-click › Reconnect")
         }
     }
 

@@ -9,8 +9,12 @@ and taps the light's tile for you.
 
 - **Click:** toggle the light (about 1–2 s)
 - **Right-click:** Toggle, Show Google Home…, Reconnect, Open at Login, Quit
-- **Icon:** filled yellow bulb = on, outline bulb = off, slashed bulb = offline,
-  signed out, or tile not found
+- **Icon:** hand-drawn white bulb, sized to sit level with Wi-Fi and battery:
+  outline = off, solid with glow rays = on, slashed = offline, signed out, or
+  tile not found
+- **Opens at login** (`RoomLight --enable-login` registers it; toggle it from the right-click menu)
+
+![Icon states](bulb-preview.png)
 
 ## Build
 

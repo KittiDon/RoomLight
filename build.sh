@@ -31,7 +31,7 @@ swiftc -O \
     -target x86_64-apple-macosx13.0 \
     -framework Cocoa -framework ServiceManagement -framework WebKit \
     -o "$APP/Contents/MacOS/RoomLight" \
-    "$SRC_DIR/Sources/main.swift"
+    "$SRC_DIR"/Sources/*.swift
 
 codesign --force --deep --sign - "$APP"
 
