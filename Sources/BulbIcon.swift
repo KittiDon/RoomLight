@@ -16,14 +16,24 @@ enum BulbIcon {
     private static let off = removingPiece(2, from: symbol("lightbulb"))   // cap, bar, glass edge…
     private static let on = symbol("lightbulb.max.fill")
 
-    /// Both states share one canvas, bottom-aligned, so the glass doesn't jump
-    /// and the status item doesn't change width when the light flips.
+    /// Both states share one canvas so the status item doesn't change width
+    /// when the light flips.
     private static let canvas = NSSize(width: max(off.size.width, on.size.width),
                                        height: max(off.size.height, on.size.height))
 
+    /// The on bulb sits on the canvas floor with its rays filling the top. The
+    /// off bulb has no rays, so on the floor it looked low; it is lifted until
+    /// its own outline is centred instead.
+    private static let offLift: CGFloat = {
+        let pieces = horizontalPieces(of: off)
+        guard let bottom = pieces.first?.bottom, let top = pieces.last?.top else { return 0 }
+        return max(0, (canvas.height / 2 - (bottom + top) / 2).rounded())
+    }()
+
     static func image(_ style: Style) -> NSImage {
         let body = style == .on ? on : off
-        let origin = NSPoint(x: ((canvas.width - body.size.width) / 2).rounded(), y: 0)
+        let origin = NSPoint(x: ((canvas.width - body.size.width) / 2).rounded(),
+                             y: style == .on ? 0 : offLift)
         let image = NSImage(size: canvas, flipped: false) { _ in
             body.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
             if style == .unavailable { slash(across: NSRect(origin: origin, size: body.size)) }
