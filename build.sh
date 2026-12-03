@@ -27,11 +27,19 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </plist>
 PLIST
 
-swiftc -O \
-    -target x86_64-apple-macosx13.0 \
-    -framework Cocoa -framework ServiceManagement -framework WebKit \
-    -o "$APP/Contents/MacOS/RoomLight" \
-    "$SRC_DIR"/Sources/*.swift
+# Universal binary: runs natively on Intel and Apple Silicon, so the copy that
+# Migration Assistant carries to a new Mac works there without a rebuild.
+TMP="$(mktemp -d)"
+trap 'rm -rf "$TMP"' EXIT
+for arch in x86_64 arm64; do
+    nice -n 10 swiftc -O \
+        -target "$arch-apple-macosx13.0" \
+        -framework Cocoa -framework ServiceManagement -framework WebKit \
+        -o "$TMP/RoomLight-$arch" \
+        "$SRC_DIR"/Sources/*.swift
+done
+lipo -create "$TMP/RoomLight-x86_64" "$TMP/RoomLight-arm64" \
+    -output "$APP/Contents/MacOS/RoomLight"
 
 codesign --force --deep --sign - "$APP"
 
