@@ -73,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
     private var openedForSignIn = false
     private var afterLoad: (() -> Void)?
     private var refreshTimer: Timer?
+    private var busyWatchdog: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if CommandLine.arguments.contains("--enable-login") {
@@ -101,6 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()   // keeps the Google sign-in across launches
         config.applicationNameForUserAgent = safariToken
+        // The page lives in a window that is almost never on screen, and by
+        // default WebKit throttles or suspends such pages. A half-asleep page
+        // ignores the tap, which is why it used to take several clicks.
+        if #available(macOS 14.0, *) {
+            config.preferences.inactiveSchedulingPolicy = .none
+        }
         webView = WKWebView(frame: NSRect(x: 0, y: 0, width: 1100, height: 760), configuration: config)
         webView.navigationDelegate = self
 
@@ -277,6 +284,24 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         }
     }
 
+    /// A reload that fails (Wi-Fi blip, right after wake) never reaches
+    /// didFinish, so without these a pending retry would leave the app
+    /// "busy" and ignoring every click.
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        loadFailed(error)
+    }
+
+    private func loadFailed(_ error: Error) {
+        // A new load replacing the current one reports as cancelled; that's fine.
+        if (error as NSError).code == NSURLErrorCancelled { return }
+        afterLoad = nil
+        finishToggle("missing")
+    }
+
     // MARK: Toggling
 
     private func runTile(_ action: String, completion: @escaping (String) -> Void) {
@@ -302,8 +327,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
         if needsSignIn { show("signin"); showWindow(); return }
         isBusy = true
         statusItem.button?.appearsDisabled = true
+        if !retried {
+            // Last line of defence: never stay stuck ignoring clicks.
+            let watchdog = DispatchWorkItem { [weak self] in
+                guard let self, self.isBusy else { return }
+                self.afterLoad = nil
+                self.finishToggle("missing")
+            }
+            busyWatchdog?.cancel()
+            busyWatchdog = watchdog
+            DispatchQueue.main.asyncAfter(deadline: .now() + 20, execute: watchdog)
+        }
         runTile("toggle") { [weak self] state in
-            guard let self else { return }
+            guard let self, self.isBusy else { return }
             if (state == "missing" || state == "nochange") && !retried {
                 // Page went stale (sleep, expired session, layout change):
                 // reload once and try again before giving up.
@@ -311,11 +347,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, WKNavigationDelegate, 
                 self.webView.load(URLRequest(url: homeURL))
                 return
             }
-            self.isBusy = false
-            self.statusItem.button?.appearsDisabled = false
-            if state != "on" && state != "off" { NSSound.beep() }
-            self.show(state)
+            self.finishToggle(state)
         }
+    }
+
+    private func finishToggle(_ state: String) {
+        guard isBusy else { return }
+        busyWatchdog?.cancel()
+        busyWatchdog = nil
+        isBusy = false
+        statusItem.button?.appearsDisabled = false
+        if state != "on" && state != "off" { NSSound.beep() }
+        show(state)
     }
 
     // MARK: Debug console
